@@ -60,7 +60,7 @@ def run():
     btc_usd, kaspa_usd = get_crypto()
     btc_toman = f"{int(btc_usd * tether_num):,}" if btc_usd else "---"
     kaspa_toman = f"{int(kaspa_usd * tether_num):,}" if kaspa_usd else "---"
-    msg = f"""📊 <b>نرخ یار | قیمت لحظه‌ای (تومان)</b>
+    msg = f"""📊 <b>نرخ یار | قیمت لحظه‌ای (تومان)</b>"""
 
 💵 دلار آمریکا: {dollar} تومان
 🪙 طلای 18 عیار: {gold} تومان
