@@ -72,4 +72,7 @@ def run():
 🇦🇫 افغانی افغانستان: {afghani} تومان
 🇦🇿 منات آذربایجان: {manat_az} تومان
 🇦🇲 درام ارمنستان: {dram} تومان
-🇹🇲 منات ترکمنستان: {manat_tm} تومان
+🇹🇲 منات ترکمنستان: {manat_tm} تومان"""
+    print(msg)
+except Exception as e:
+    print(e)
