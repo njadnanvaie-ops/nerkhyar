@@ -74,5 +74,3 @@ def run():
 🇦🇲 درام ارمنستان: {dram} تومان
 🇹🇲 منات ترکمنستان: {manat_tm} تومان"""
     print(msg)
-except Exception as e:
-    print(e)
