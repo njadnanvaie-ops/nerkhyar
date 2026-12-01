@@ -33,23 +33,34 @@ def fetch_prices():
     try:
         if j: data["tether"] = float(j["lastTradePrice"]); data["dollar"] = data["tether"]
     except: pass
-    # طلا و سکه
-    j = get_json("https://api.navasan.tech/latest/?api_key=free")
+
+    # طلا و سکه - TGJU + Bonbast
+    j = get_json("https://www.tgju.org/json")
     try:
         if j:
-            if "geram18" in j: data["gold18"] = float(j["geram18"]["value"])
-            if "sekke_emami" in j: data["sekke_emami"] = float(j["sekke_emami"]["value"])
+            if "geram18" in j: data["gold18"] = float(str(j["geram18"]["p"]).replace(",", ""))
+            if "sekke_emami" in j: data["sekke_emami"] = float(str(j["sekke_emami"]["p"]).replace(",", ""))
     except: pass
-    # بیتکوین و کاسپا
-    j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,kaspa&vs_currencies=usd")
+    if "gold18" not in data:
+        j = get_json("https://api.bonbast.com/v2/")
+        try:
+            if j:
+                if "gold18" in j: data["gold18"] = float(str(j["gold18"]).replace(",", ""))
+                if "coin_emami" in j: data["sekke_emami"] = float(str(j["coin_emami"]).replace(",", ""))
+        except: pass
+
+    # بیتکوین و کاسپا - بایننس
+    j = get_json('https://api.binance.com/api/v3/ticker/price?symbols=["BTCUSDT","KASUSDT"]')
     try:
         if j:
-            if "bitcoin" in j: data["btc_usd"] = float(j["bitcoin"]["usd"])
-            if "kaspa" in j: data["kas_usd"] = float(j["kaspa"]["usd"])
+            for item in j:
+                if item["symbol"] == "BTCUSDT": data["btc_usd"] = float(item["price"])
+                if item["symbol"] == "KASUSDT": data["kas_usd"] = float(item["price"])
             if "tether" in data:
                 if "btc_usd" in data: data["btc_toman"] = data["btc_usd"] * data["tether"]
                 if "kas_usd" in data: data["kas_toman"] = data["kas_usd"] * data["tether"]
     except: pass
+
     # همسایه‌ها
     j = get_json("https://open.er-api.com/v6/latest/USD")
     try:
@@ -58,6 +69,7 @@ def fetch_prices():
             for key, code in {"afn":"AFN","pkr":"PKR","try":"TRY","iqd":"IQD","azn":"AZN","amd":"AMD","tmt":"TMT","aed":"AED","sar":"SAR","qar":"QAR","kwd":"KWD","bhd":"BHD","omr":"OMR"}.items():
                 if code in r: data[key] = t / float(r[code])
     except: pass
+
     if data: CACHE["time"] = time.time(); CACHE["data"] = data
     return data
 
@@ -80,21 +92,26 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer(); data = fetch_prices()
+    txt = ""
     if q.data == "tether":
-        txt = f"💵 تتر: {fmt(data.get('tether'))} تومان\n💵 دلار: {fmt(data.get('dollar'))} تومان" if "tether" in data else "❌ فعلا در دسترس نیست"
+        txt = f"💵 تتر: {fmt(data.get('tether'))} تومان\n💲 دلار: {fmt(data.get('dollar'))} تومان"
     elif q.data == "gold":
-        txt = f"🥇 طلا ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان" if "gold18" in data else "❌ فعلا در دسترس نیست"
+        txt = f"🥇 طلای ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان"
     elif q.data == "crypto":
-        txt = f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n⚡ کاسپا: {fmt(data.get('kas_toman'))} تومان" if "btc_usd" in data else "❌ فعلا در دسترس نیست"
+        txt = f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('btc_usd'))} $\n\n🔷 کاسپا: {fmt(data.get('kas_toman'))} تومان\n💲 قیمت دلاری: {data.get('kas_usd', 'نامشخص')} $"
     elif q.data == "neighbors":
-        txt = f"🇦🇫 افغانی: {fmt(data.get('afn'))}\n🇵🇰 پاکستان: {fmt(data.get('pkr'))}\n🇹🇷 لیر: {fmt(data.get('try'))}\n🇮🇶 دینار عراق: {fmt(data.get('iqd'))}\n🇦🇿 منات آذربایجان: {fmt(data.get('azn'))}\n🇦🇲 درام: {fmt(data.get('amd'))}\n🇹🇲 منات ترکمنستان: {fmt(data.get('tmt'))}\n🇦🇪 درهم: {fmt(data.get('aed'))}\n🇸🇦 ریال سعودی: {fmt(data.get('sar'))}\n🇶🇦 ریال قطر: {fmt(data.get('qar'))}\n🇰🇼 دینار کویت: {fmt(data.get('kwd'))}\n🇧🇭 دینار بحرین: {fmt(data.get('bhd'))}\n🇴🇲 ریال عمان: {fmt(data.get('omr'))}" if "afn" in data else "❌ فعلا در دسترس نیست"
+        txt = "🌍 پول همسایه‌ها (به تومان):\n"
+        names = {"afn":"🇦🇫 افغانی","pkr":"🇵🇰 روپیه پاکستان","try":"🇹🇷 لیر ترکیه","iqd":"🇮🇶 دینار عراق","azn":"🇦🇿 منات آذربایجان","amd":"🇦🇲 درام ارمنستان","tmt":"🇹🇲 منات ترکمنستان","aed":"🇦🇪 درهم امارات","sar":"🇸🇦 ریال عربستان","qar":"🇶🇦 ریال قطر","kwd":"🇰🇼 دینار کویت","bhd":"🇧🇭 دینار بحرین","omr":"🇴🇲 ریال عمان"}
+        for k, name in names.items():
+            if k in data: txt += f"{name}: {fmt(data[k])}\n"
     elif q.data == "refresh":
-        await q.edit_message_text("🔄 بروز شد", reply_markup=main_menu()); return
-    else: txt = "انتخاب کن:"
+        txt = "✅ بروز شد، یکی رو انتخاب کن:"
     await q.edit_message_text(txt, reply_markup=main_menu())
 
 if __name__ == "__main__":
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(button))
+    print("Bot started...")
     app.run_polling()
+    
