@@ -43,44 +43,42 @@ def fetch_prices(force=False):
             data["tether"] = float(j["lastTradePrice"])
             data["dollar"] = data["tether"]
     except: pass
-    # طلا و سکه - حساب از روی اونس جهانی + تتر
-    j = get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
+    # طلا و سکه - اونس جهانی
+    ounce = None
+    # منبع 1: gold-api
+    j = get_json("https://api.gold-api.com/price/XAU")
     try:
-        ounce = None
         if j:
-            if "items" in j and len(j["items"]) > 0:
-                ounce = parse_price(j["items"][0].get("currUSD"))
-            if not ounce and "gold" in j:
-                ounce = parse_price(j["gold"])
-        if not ounce:
-            j2 = get_json("https://api.coingecko.com/api/v3/simple/price?ids=tether-gold&vs_currencies=usd")
-            if j2 and "tether-gold" in j2:
-                ounce = parse_price(j2["tether-gold"].get("usd"))
+            ounce = parse_price(j.get("price"))
+    except: pass
+    # منبع 2: goldprice.org - فیلد درستش xauPrice هست
+    if not ounce:
+        j = get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
+        try:
+            if j and "items" in j and len(j["items"]) > 0:
+                item = j["items"][0]
+                ounce = parse_price(item.get("xauPrice")) or parse_price(item.get("currUSD")) or parse_price(item.get("xau"))
+        except: pass
+    # منبع 3: کوین‌گکو - PAX Gold = همون اونس
+    if not ounce:
+        j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=usd")
+        try:
+            if j and "pax-gold" in j:
+                ounce = parse_price(j["pax-gold"].get("usd"))
+        except: pass
+    # منبع 4: کوین‌گکو - Tether Gold
+    if not ounce:
+        j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=tether-gold&vs_currencies=usd")
+        try:
+            if j and "tether-gold" in j:
+                ounce = parse_price(j["tether-gold"].get("usd"))
+        except: pass
+    try:
         if ounce and "tether" in data:
             gold18 = ounce * data["tether"] / 31.1034768 * 0.75
             data["gold18"] = gold18
             data["sekke_emami"] = gold18 * 10.35
     except: pass
-    # طلا - اگه حساب نشد، BRS
-    if "gold18" not in data:
-        j = get_json("https://brsapi.ir/Api/Market/Gold_Currency.php?key=FreeTZEXJpVHLQDcixcLxTlN1Rj0m4m4b")
-        try:
-            if j:
-                for item in j.get("gold", []):
-                    p = parse_price(item.get("price"))
-                    if p:
-                        if p > 100000000:
-                            p = p / 10
-                        if "18K" in str(item.get("symbol", "")):
-                            data["gold18"] = p
-                for item in j.get("coin", []):
-                    p = parse_price(item.get("price"))
-                    if p:
-                        if p > 1000000000:
-                            p = p / 10
-                        if "EMAMI" in str(item.get("symbol", "")).upper():
-                            data["sekke_emami"] = p
-        except: pass
     # بیت‌کوین - نوبیتکس
     j = get_json("https://apiv2.nobitex.ir/v3/orderbook/BTCIRT")
     try:
@@ -146,41 +144,4 @@ def main_menu():
     kb = [
         [InlineKeyboardButton("💵 تتر | دلار", callback_data="tether")],
         [InlineKeyboardButton("🥇 طلا | 🪙 سکه", callback_data="gold")],
-        [InlineKeyboardButton("₿ بیت‌کوین | کاسپا", callback_data="crypto")],
-        [InlineKeyboardButton("🌍 پول همسایه‌ها", callback_data="neighbors")],
-        [InlineKeyboardButton("🔄 بروزرسانی", callback_data="refresh")],
-    ]
-    return InlineKeyboardMarkup(kb)
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("سلام 👋\nیکی رو انتخاب کن:", reply_markup=main_menu())
-
-async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    await q.answer()
-    if q.data == "refresh":
-        data = fetch_prices(force=True)
-        await q.edit_message_text("✅ بروز شد، یکی رو انتخاب کن:", reply_markup=main_menu())
-        return
-    data = fetch_prices()
-    txt = "خطا"
-    if q.data == "tether":
-        txt = f"💵 تتر: {fmt(data.get('tether'))} تومان\n💲 دلار: {fmt(data.get('dollar'))} تومان"
-    if q.data == "gold":
-        txt = f"🥇 طلای ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان"
-    if q.data == "crypto":
-        txt = f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('btc_usd'))} $\n\n🔷 کاسپا: {fmt(data.get('kas_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('kas_usd'))} $"
-    if q.data == "neighbors":
-        txt = "🌍 پول همسایه‌ها (به تومان):\n"
-        names = {"afn":"🇦🇫 افغانی","pkr":"🇵🇰 روپیه پاکستان","try":"🇹🇷 لیر ترکیه","iqd":"🇮🇶 دینار عراق","azn":"🇦🇿 منات آذربایجان","amd":"🇦🇲 درام ارمنستان","tmt":"🇹🇲 منات ترکمنستان","aed":"🇦🇪 درهم امارات","sar":"🇸🇦 ریال عربستان","qar":"🇶🇦 ریال قطر","kwd":"🇰🇼 دینار کویت","bhd":"🇧🇭 دینار بحرین","omr":"🇴🇲 ریال عمان"}
-        for k, name in names.items():
-            if k in data:
-                txt += f"{name}: {fmt(data[k])}\n"
-    await q.edit_message_text(txt, reply_markup=main_menu())
-
-if __name__ == "__main__":
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(button))
-    print("Bot started...")
-    app.run_polling()
+        [InlineKeyboardButton("₿ بیت‌کوین | کاسپا", callback_data="crypto
