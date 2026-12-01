@@ -13,45 +13,33 @@ app = Flask(__name__)
 def home():
     return "Bot is running"
 
-def get_prices():
+def get_items():
     try:
         url = "https://api.tgju.org/v1/market/indicator/summary-table-data/"
         headers = {"User-Agent": "Mozilla/5.0"}
         r = requests.get(url, headers=headers, timeout=20)
         data = r.json()
         items = data.get("data", [])
-        prices = {}
-        for item in items:
-            title = item.get("title", "")
-            p = item.get("p", "")
-            prices[title] = p
-        return prices
+        return items
     except Exception as e:
         print("Price fetch error:", e)
-        return {}
+        return []
 
 def make_msg():
-    prices = get_prices()
-    if not prices:
-        return "در حال حاضر قيمت در دسترس نيست. چند دقيقه ديگر دوباره تلاش کنيد."
-
-    def get(key, default="نامشخص"):
-        return prices.get(key, default)
-
-    msg = (
-        "قيمت لحظه‌اي (تومان)\n"
-        "------------------------\n"
-        f"دلار آمريکا: {get('دلار')}\n"
-        f"يورو: {get('يورو')}\n"
-        f"پوند: {get('پوند')}\n"
-        f"درهم امارات: {get('درهم امارات')}\n"
-        f"لير ترکيه: {get('لیر ترکیه')}\n"
-        f"سکه امامي: {get('سکه امامی')}\n"
-        f"سکه بهار آزادي: {get('سکه بهار آزادی')}\n"
-        f"گرم طلاي 18 عيار: {get('طلای 18 عیار / 750')}\n"
-        f"انس طلا: {get('انس طلا')}\n"
-        f"بيت‌کوين: {get('بیت کوین')}\n"
-    )
+    items = get_items()
+    if not items:
+        return "Gheymat dar dastres nist. Chand daghighe digar talash konid."
+    msg = ""
+    count = 0
+    for item in items:
+        title = item.get("title", "")
+        p = item.get("p", "")
+        if not title or not p:
+            continue
+        msg += f"{title}: {p} Toman\n"
+        count += 1
+        if count >= 12:
+            break
     return msg
 
 def send_message(chat_id, text):
@@ -79,12 +67,12 @@ def bot_loop():
                 text = message.get("text", "")
                 if not chat_id:
                     continue
-                if text in ["/start", "/price", "قيمت"]:
-                    send_message(chat_id, "در حال دريافت قيمت... لطفا صبر کنيد")
+                if text in ["/start", "/price"]:
+                    send_message(chat_id, "Dar hal daryaft gheymat...")
                     msg = make_msg()
                     send_message(chat_id, msg)
                 else:
-                    send_message(chat_id, "براي ديدن قيمت، /price را بفرستيد")
+                    send_message(chat_id, "Baraye didan gheymat, /price ra befrestid")
         except Exception as e:
             print("Bot loop error:", e)
             time.sleep(5)
