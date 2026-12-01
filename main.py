@@ -1,147 +1,114 @@
-import os, threading, time, requests
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, ContextTypes
-
-TOKEN = os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_TOKEN")
-CACHE = {"time": 0, "data": {}}
-HEADERS = {"User-Agent": "Mozilla/5.0"}
-
+import os,threading,time,requests
+from http.server import BaseHTTPRequestHandler,HTTPServer
+from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
+from telegram.ext import ApplicationBuilder,CommandHandler,CallbackQueryHandler,ContextTypes
+TOKEN=os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_TOKEN")
+CACHE={"time":0,"data":{}};HEADERS={"User-Agent":"Mozilla/5.0"}
 def run_dummy_server():
     try:
-        port = int(os.environ.get("PORT", 10000))
+        port=int(os.environ.get("PORT",10000))
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
-                self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
-            def log_message(self, *a): pass
-        HTTPServer(("0.0.0.0", port), H).serve_forever()
-    except: pass
-threading.Thread(target=run_dummy_server, daemon=True).start()
-
-def get_json(url, timeout=10):
+                self.send_response(200);self.end_headers();self.wfile.write(b"OK")
+            def log_message(self,*a):pass
+        HTTPServer(("0.0.0.0",port),H).serve_forever()
+    except:pass
+threading.Thread(target=run_dummy_server,daemon=True).start()
+def get_json(url,timeout=10):
     try:
-        r = requests.get(url, headers=HEADERS, timeout=timeout)
-        if r.status_code == 200:
-            return r.json()
-    except: pass
+        r=requests.get(url,headers=HEADERS,timeout=timeout)
+        if r.status_code==200:return r.json()
+    except:pass
     return None
-
-def parse_price(v):
-    try:
-        return float(str(v).replace(",", "").replace("٬", "").strip())
-    except:
-        return None
-
+def P(v):
+    try:return float(str(v).replace(",","").replace("٬","").strip())
+    except:return None
 def fetch_prices(force=False):
-    if not force and time.time() - CACHE["time"] < 30 and CACHE["data"]:
-        return CACHE["data"]
-    data = {}
-    # تتر - نوبیتکس
-    j = get_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
+    if not force and time.time()-CACHE["time"]<30 and CACHE["data"]:return CACHE["data"]
+    data={}
+    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
     try:
-        if j:
-            data["tether"] = float(j["lastTradePrice"])
-            data["dollar"] = data["tether"]
-    except: pass
-    # طلا و سکه - اونس جهانی
-    ounce = None
-    # منبع 1: gold-api
-    j = get_json("https://api.gold-api.com/price/XAU")
+        if j:data["tether"]=float(j["lastTradePrice"]);data["dollar"]=data["tether"]
+    except:pass
+    ounce=None
+    j=get_json("https://api.gold-api.com/price/XAU")
     try:
-        if j:
-            ounce = parse_price(j.get("price"))
-    except: pass
-    # منبع 2: goldprice.org - فیلد درستش xauPrice هست
+        if j:ounce=P(j.get("price"))
+    except:pass
     if not ounce:
-        j = get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
+        j=get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
         try:
-            if j and "items" in j and len(j["items"]) > 0:
-                item = j["items"][0]
-                ounce = parse_price(item.get("xauPrice")) or parse_price(item.get("currUSD")) or parse_price(item.get("xau"))
-        except: pass
-    # منبع 3: کوین‌گکو - PAX Gold = همون اونس
+            if j and "items" in j and len(j["items"])>0:
+                it=j["items"][0];ounce=P(it.get("xauPrice")) or P(it.get("currUSD"))
+        except:pass
     if not ounce:
-        j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=usd")
+        j=get_json("https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=usd")
         try:
-            if j and "pax-gold" in j:
-                ounce = parse_price(j["pax-gold"].get("usd"))
-        except: pass
-    # منبع 4: کوین‌گکو - Tether Gold
-    if not ounce:
-        j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=tether-gold&vs_currencies=usd")
-        try:
-            if j and "tether-gold" in j:
-                ounce = parse_price(j["tether-gold"].get("usd"))
-        except: pass
+            if j and "pax-gold" in j:ounce=P(j["pax-gold"].get("usd"))
+        except:pass
     try:
         if ounce and "tether" in data:
-            gold18 = ounce * data["tether"] / 31.1034768 * 0.75
-            data["gold18"] = gold18
-            data["sekke_emami"] = gold18 * 10.35
-    except: pass
-    # بیت‌کوین - نوبیتکس
-    j = get_json("https://apiv2.nobitex.ir/v3/orderbook/BTCIRT")
+            g=ounce*data["tether"]/31.1034768*0.75;data["gold18"]=g;data["sekke_emami"]=g*10.35
+    except:pass
+    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/BTCIRT")
     try:
-        if j:
-            data["btc_toman"] = float(j["lastTradePrice"])
-    except: pass
-    # کاسپا - نوبیتکس
-    j = get_json("https://apiv2.nobitex.ir/v3/orderbook/KASIRT")
+        if j:data["btc_toman"]=float(j["lastTradePrice"])
+    except:pass
+    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/KASIRT")
     try:
         if j and j.get("lastTradePrice"):
-            data["kas_toman"] = float(j["lastTradePrice"])
-            if "tether" in data and data["tether"]:
-                data["kas_usd"] = data["kas_toman"] / data["tether"]
-    except: pass
-    # کاسپا - CoinPaprika
+            data["kas_toman"]=float(j["lastTradePrice"])
+            if "tether" in data:data["kas_usd"]=data["kas_toman"]/data["tether"]
+    except:pass
     if "kas_usd" not in data:
-        j = get_json("https://api.coinpaprika.com/v1/tickers/kas-kaspa")
+        j=get_json("https://api.coinpaprika.com/v1/tickers/kas-kaspa")
         try:
             if j:
-                p = parse_price(j.get("quotes", {}).get("USD", {}).get("price"))
-                if p:
-                    data["kas_usd"] = p
-        except: pass
-    # کاسپا - CoinGecko
+                p=P(j.get("quotes",{}).get("USD",{}).get("price"))
+                if p:data["kas_usd"]=p
+        except:pass
     if "kas_usd" not in data:
-        j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=kaspa&vs_currencies=usd")
+        j=get_json("https://api.coingecko.com/api/v3/simple/price?ids=kaspa&vs_currencies=usd")
         try:
-            if j and "kaspa" in j:
-                data["kas_usd"] = float(j["kaspa"]["usd"])
-        except: pass
+            if j and "kaspa" in j:data["kas_usd"]=float(j["kaspa"]["usd"])
+        except:pass
     if "tether" in data:
         if "btc_toman" in data:
-            try:
-                data["btc_usd"] = data["btc_toman"] / data["tether"]
-            except: pass
+            try:data["btc_usd"]=data["btc_toman"]/data["tether"]
+            except:pass
         if "kas_usd" in data and "kas_toman" not in data:
-            try:
-                data["kas_toman"] = data["kas_usd"] * data["tether"]
-            except: pass
-    # همسایه‌ها
-    j = get_json("https://open.er-api.com/v6/latest/USD")
+            try:data["kas_toman"]=data["kas_usd"]*data["tether"]
+            except:pass
+    j=get_json("https://open.er-api.com/v6/latest/USD")
     try:
         if j and "rates" in j and "tether" in data:
-            r = j["rates"]
-            t = data["tether"]
-            pairs = {"afn":"AFN","pkr":"PKR","try":"TRY","iqd":"IQD","azn":"AZN","amd":"AMD","tmt":"TMT","aed":"AED","sar":"SAR","qar":"QAR","kwd":"KWD","bhd":"BHD","omr":"OMR"}
-            for key, code in pairs.items():
-                if code in r:
-                    data[key] = t / float(r[code])
-    except: pass
-    if data:
-        CACHE["time"] = time.time()
-        CACHE["data"] = data
+            r=j["rates"];t=data["tether"]
+            pairs={"afn":"AFN","pkr":"PKR","try":"TRY","iqd":"IQD","azn":"AZN","amd":"AMD","tmt":"TMT","aed":"AED","sar":"SAR","qar":"QAR","kwd":"KWD","bhd":"BHD","omr":"OMR"}
+            for k,c in pairs.items():
+                if c in r:data[k]=t/float(r[c])
+    except:pass
+    if data:CACHE["time"]=time.time();CACHE["data"]=data
     return data
-
 def fmt(n):
-    try:
-        return f"{int(float(n)):,}"
-    except:
-        return "نامشخص"
-
+    try:return f"{int(float(n)):,}"
+    except:return "نامشخص"
 def main_menu():
-    kb = [
-        [InlineKeyboardButton("💵 تتر | دلار", callback_data="tether")],
-        [InlineKeyboardButton("🥇 طلا | 🪙 سکه", callback_data="gold")],
-        [InlineKeyboardButton("₿ بیت‌کوین | کاسپا", callback_data="crypto
+    kb=[[InlineKeyboardButton("💵 تتر | دلار",callback_data="tether")],[InlineKeyboardButton("🥇 طلا | 🪙 سکه",callback_data="gold")],[InlineKeyboardButton("₿ بیت‌کوین | کاسپا",callback_data="crypto")],[InlineKeyboardButton("🌍 پول همسایه‌ها",callback_data="neighbors")],[InlineKeyboardButton("🔄 بروزرسانی",callback_data="refresh")]]
+    return InlineKeyboardMarkup(kb)
+async def start(update:Update,context:ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("سلام 👋\nیکی رو انتخاب کن:",reply_markup=main_menu())
+async def button(update:Update,context:ContextTypes.DEFAULT_TYPE):
+    q=update.callback_query;await q.answer()
+    if q.data=="refresh":
+        data=fetch_prices(force=True);await q.edit_message_text("✅ بروز شد، یکی رو انتخاب کن:",reply_markup=main_menu());return
+    data=fetch_prices();txt="خطا"
+    if q.data=="tether":txt=f"💵 تتر: {fmt(data.get('tether'))} تومان\n💲 دلار: {fmt(data.get('dollar'))} تومان"
+    if q.data=="gold":txt=f"🥇 طلای ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان"
+    if q.data=="crypto":txt=f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('btc_usd'))} $\n\n🔷 کاسپا: {fmt(data.get('kas_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('kas_usd'))} $"
+    if q.data=="neighbors":
+        txt="🌍 پول همسایه‌ها (به تومان):\n";names={"afn":"🇦🇫 افغانی","pkr":"🇵🇰 روپیه پاکستان","try":"🇹🇷 لیر ترکیه","iqd":"🇮🇶 دینار عراق","azn":"🇦🇿 منات آذربایجان","amd":"🇦🇲 درام ارمنستان","tmt":"🇹🇲 منات ترکمنستان","aed":"🇦🇪 درهم امارات","sar":"🇸🇦 ریال عربستان","qar":"🇶🇦 ریال قطر","kwd":"🇰🇼 دینار کویت","bhd":"🇧🇭 دینار بحرین","omr":"🇴🇲 ریال عمان"}
+        for k,name in names.items():
+            if k in data:txt+=f"{name}: {fmt(data[k])}\n"
+    await q.edit_message_text(txt,reply_markup=main_menu())
+if __name__=="__main__":
+    app=ApplicationBuilder().token(TOKEN).build();app.add_handler(CommandHandler("start",start));app.add_handler(CallbackQueryHandler(button));print("Bot started...");app.run_polling()
