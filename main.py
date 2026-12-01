@@ -43,54 +43,51 @@ def fetch_prices(force=False):
             data["tether"] = float(j["lastTradePrice"])
             data["dollar"] = data["tether"]
     except: pass
-    # طلا و سکه - BRS API (منبع جدید، روی رندر بازه)
-    j = get_json("https://brsapi.ir/Api/Market/Gold_Currency.php?key=FreeTZEXJpVHLQDcixcLxTlN1Rj0m4m4b")
+    # طلا و سکه - حساب از روی اونس جهانی + تتر
+    j = get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
     try:
+        ounce = None
         if j:
-            for item in j.get("gold", []):
-                sym = str(item.get("symbol", ""))
-                p = parse_price(item.get("price"))
-                if not p:
-                    continue
-                if p > 100000000:
-                    p = p / 10
-                if "18K" in sym or "18k" in sym or sym == "IR_GOLD_18K":
-                    data["gold18"] = p
-            for item in j.get("coin", []):
-                sym = str(item.get("symbol", ""))
-                p = parse_price(item.get("price"))
-                if not p:
-                    continue
-                if p > 1000000000:
-                    p = p / 10
-                if "EMAMI" in sym.upper() or "EMAMI" in str(item.get("name", "")).upper():
-                    data["sekke_emami"] = p
+            if "items" in j and len(j["items"]) > 0:
+                ounce = parse_price(j["items"][0].get("currUSD"))
+            if not ounce and "gold" in j:
+                ounce = parse_price(j["gold"])
+        if not ounce:
+            j2 = get_json("https://api.coingecko.com/api/v3/simple/price?ids=tether-gold&vs_currencies=usd")
+            if j2 and "tether-gold" in j2:
+                ounce = parse_price(j2["tether-gold"].get("usd"))
+        if ounce and "tether" in data:
+            gold18 = ounce * data["tether"] / 31.1034768 * 0.75
+            data["gold18"] = gold18
+            data["sekke_emami"] = gold18 * 10.35
     except: pass
-    # اگه BRS نشد - TGJU API
-    if "gold18" not in data or "sekke_emami" not in data:
-        for sym, key in [("geram18", "gold18"), ("sekee", "sekke_emami")]:
-            if key in data:
-                continue
-            j = get_json(f"https://api.tgju.org/v1/market/indicator/summary-table-data/{sym}")
-            try:
-                if j:
-                    d = j.get("data") if isinstance(j, dict) else None
-                    if isinstance(d, dict) and "p" in d:
-                        p = parse_price(d["p"])
-                        if p:
-                            data[key] = p / 10
-                    if isinstance(d, list) and len(d) > 0 and "p" in d[0]:
-                        p = parse_price(d[0]["p"])
-                        if p:
-                            data[key] = p / 10
-            except: pass
+    # طلا - اگه حساب نشد، BRS
+    if "gold18" not in data:
+        j = get_json("https://brsapi.ir/Api/Market/Gold_Currency.php?key=FreeTZEXJpVHLQDcixcLxTlN1Rj0m4m4b")
+        try:
+            if j:
+                for item in j.get("gold", []):
+                    p = parse_price(item.get("price"))
+                    if p:
+                        if p > 100000000:
+                            p = p / 10
+                        if "18K" in str(item.get("symbol", "")):
+                            data["gold18"] = p
+                for item in j.get("coin", []):
+                    p = parse_price(item.get("price"))
+                    if p:
+                        if p > 1000000000:
+                            p = p / 10
+                        if "EMAMI" in str(item.get("symbol", "")).upper():
+                            data["sekke_emami"] = p
+        except: pass
     # بیت‌کوین - نوبیتکس
     j = get_json("https://apiv2.nobitex.ir/v3/orderbook/BTCIRT")
     try:
         if j:
             data["btc_toman"] = float(j["lastTradePrice"])
     except: pass
-    # کاسپا - اول نوبیتکس
+    # کاسپا - نوبیتکس
     j = get_json("https://apiv2.nobitex.ir/v3/orderbook/KASIRT")
     try:
         if j and j.get("lastTradePrice"):
@@ -98,7 +95,7 @@ def fetch_prices(force=False):
             if "tether" in data and data["tether"]:
                 data["kas_usd"] = data["kas_toman"] / data["tether"]
     except: pass
-    # کاسپا - اگه نوبیتکس نشد، CoinPaprika
+    # کاسپا - CoinPaprika
     if "kas_usd" not in data:
         j = get_json("https://api.coinpaprika.com/v1/tickers/kas-kaspa")
         try:
@@ -107,7 +104,7 @@ def fetch_prices(force=False):
                 if p:
                     data["kas_usd"] = p
         except: pass
-    # کاسپا - اگه بازم نشد، CoinGecko
+    # کاسپا - CoinGecko
     if "kas_usd" not in data:
         j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=kaspa&vs_currencies=usd")
         try:
