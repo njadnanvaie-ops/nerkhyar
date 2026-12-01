@@ -1,199 +1,68 @@
+
 import os
 import requests
-import threading
-from flask import Flask
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, ContextTypes
+from telegram import Update, ReplyKeyboardMarkup
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-TOKEN = os.getenv("BOT_TOKEN", "")
-print("TOKEN exists:", bool(TOKEN))
+TOKEN = os.getenv("BOT_TOKEN")
 
-# برای روشن نگه داشتن Render
-app_web = Flask(__name__)
-@app_web.route('/')
-def home():
-    return "Bot is alive!"
+# برای اینکه سایت‌ها ما رو ربات تشخیص ندن و بلاک نکنن
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-def run_web():
-    port = int(os.environ.get("PORT", 10000))
-    app_web.run(host="0.0.0.0", port=port)
-
-ITEMS = {
-    "dollar": ("💵 دلار آمریکا", "دلار", "currency"),
-    "euro": ("💶 یورو", "یورو", "currency"),
-    "lira": ("🇹🇷 لیر ترکیه", "لیر ترکیه", "currency"),
-    "dirham": ("🇦🇪 درهم امارات", "درهم امارات", "currency"),
-    "dinar_iraq": ("🇮🇶 دینار عراق", "دینار عراق", "currency"),
-    "riyal_saudi": ("🇸🇦 ریال عربستان", "ریال عربستان", "currency"),
-    "afghani": ("🇦🇫 افغانی افغانستان", "افغانی", "currency"),
-    "manat_aze": ("🇦🇿 منات آذربایجان", "منات آذربایجان", "currency"),
-    "dram": ("🇦🇲 درام ارمنستان", "درام ارمنستان", "currency"),
-    "rupee_pak": ("🇵🇰 روپیه پاکستان", "روپیه پاکستان", "currency"),
-    "manat_turk": ("🇹🇲 منات ترکمنستان", "منات ترکمنستان", "currency"),
-    "ruble": ("🇷🇺 روبل روسیه", "روبل روسیه", "currency"),
-    "gold18": ("🪙 طلای 18 عیار", "طلای 18 عیار", "currency"),
-    "silver": ("🥈 نقره", "نقره", "currency"),
-    "seke": ("🪙 سکه تمام", "سکه تمام بهار", "currency"),
-    "nim": ("🪙 نیم سکه", "نیم سکه", "currency"),
-    "rob": ("🪙 ربع سکه", "ربع سکه", "currency"),
-    "gerami": ("🪙 سکه گرمی", "سکه گرمی", "currency"),
-    "bitcoin": ("₿ بیت‌کوین", "bitcoin", "crypto"),
-    "kaspa": ("🪙 کاسپا", "kaspa", "crypto"),
-    "tether": ("💲 تتر", "تتر", "currency"),
-}
-
-_cache = {"currency": None, "crypto": {}}
-
-CURRENCY_SOURCES = [
-    "https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json",
-    "https://nerkh.jahankhahan.shop/data/live.json",
-]
-
-def _normalize(data):
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        # فرمت سایت دوم رو به فرمت سایت اول تبدیل میکنیم
-        out = []
-        items = data.get("rates") or data.get("data") or data
-        if isinstance(items, dict):
-            for k, v in items.items():
-                price = v.get("price") if isinstance(v, dict) else v
-                if price:
-                    out.append({"name": k, "price": price})
+def get_brs():
+    try:
+        r = requests.get("https://brsapi.ir/Api/Market/Gold_Currency_Crypto.php", headers=HEADERS, timeout=10)
+        d = r.json()
+        # brsapi لیست میده، ما تبدیلش میکنیم به دیکشنری
+        out = {}
+        for item in d:
+            out[item.get('symbol', '')] = item.get('price')
         return out
-    return []
+    except:
+        return {}
 
-def get_currency_list():
-    headers = {"User-Agent": "Mozilla/5.0"}
-    for url in CURRENCY_SOURCES:
-        try:
-            r = requests.get(url, headers=headers, timeout=10)
-            if r.status_code != 200:
-                continue
-            data = _normalize(r.json())
-            if data:
-                _cache["currency"] = data
-                return data
-        except Exception as e:
-            print(f"Failed {url}: {e}")
-            continue
-    return _cache["currency"] or []
-
-def get_crypto_prices():
-    headers = {"User-Agent": "Mozilla/5.0"}
+def get_nobitex_usdt():
     try:
-        url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,kaspa&vs_currencies=usd"
-        r = requests.get(url, headers=headers, timeout=15)
-        if r.status_code == 200:
-            _cache["crypto"] = r.json()
-            return _cache["crypto"]
-    except Exception as e:
-        print(f"CoinGecko failed: {e}")
-    try:
-        result = {}
-        for symbol, cid in [("BTCUSDT", "bitcoin"), ("KASUSDT", "kaspa")]:
-            r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}", headers=headers, timeout=15)
-            if r.status_code == 200:
-                result[cid] = {"usd": float(r.json().get("price", 0))}
-        if result:
-            _cache["crypto"] = result
-            return result
-    except Exception as e:
-        print(f"Binance failed: {e}")
-    return _cache["crypto"]
+        r = requests.get("https://api.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls", headers=HEADERS, timeout=10)
+        return float(r.json()['stats']['usdt-rls']['latest'])
+    except:
+        return None
 
-def find_currency_price(keyword):
-    items = get_currency_list()
-    for it in items:
-        name = str(it.get("name", ""))
-        if keyword in name:
-            try:
-                return int(float(str(it.get("price", 0)).replace(",", "")))
-            except:
-                pass
+def get_price(name):
+    brs = get_brs()
+    # اسم‌ها در BRS
+    mapping = {
+        "دلار آمریکا": "USD",
+        "یورو": "EUR",
+        "تتر": "USDT",
+        "طلای 18 عیار": "GOLD_18",
+        "سکه امامی": "SEKE_EMAMI",
+    }
+    if name == "تتر":
+        usdt = get_nobitex_usdt()
+        if usdt:
+            return usdt
+    # تلاش از BRS
+    key = mapping.get(name)
+    if key and key in brs and brs[key]:
+        return float(str(brs[key]).replace(",", ""))
     return None
-
-def find_price(key):
-    label, keyword, typ = ITEMS[key]
-    if typ == "currency":
-        return find_currency_price(keyword)
-    if typ == "crypto":
-        cryptos = get_crypto_prices()
-        usd_price = cryptos.get(keyword, {}).get("usd")
-        if usd_price is None:
-            return None
-        dollar = find_currency_price("دلار")
-        if dollar:
-            return int(float(usd_price) * dollar)
-        return usd_price
-    return None
-
-def format_price(p):
-    if p is None:
-        return "در دسترس نیست ❌"
-    return f"{p:,} تومان"
-
-def main_menu():
-    keyboard = []
-    row = []
-    for key, (label, _, _) in ITEMS.items():
-        row.append(InlineKeyboardButton(label, callback_data=key))
-        if len(row) == 2:
-            keyboard.append(row)
-            row = []
-    if row:
-        keyboard.append(row)
-    keyboard.append([InlineKeyboardButton("🔄 بروزرسانی همه", callback_data="all")])
-    return InlineKeyboardMarkup(keyboard)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("سلام! 👋\nقیمت لحظه‌ای رو انتخاب کن:", reply_markup=main_menu())
+    keyboard = [["دلار آمریکا", "تتر"], ["یورو", "طلای 18 عیار"], ["سکه امامی"]]
+    await update.message.reply_text("قیمت رو انتخاب کن 👇", reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True))
 
-async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    key = query.data
-    if key == "all":
-        text = "📊 *قیمت‌های لحظه‌ای:*\n\n"
-        for k, (label, _, _) in ITEMS.items():
-            p = find_price(k)
-            text += f"{label}: {format_price(p)}\n"
-        try:
-            await query.edit_message_text(text, reply_markup=main_menu(), parse_mode="Markdown")
-        except:
-            pass
-        return
-    if key in ITEMS:
-        label, _, _ = ITEMS[key]
-        p = find_price(key)
-        text = f"{label}\n\n💰 قیمت: *{format_price(p)}*"
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔙 برگشت", callback_data="back")],
-            [InlineKeyboardButton("🔄 بروزرسانی همه", callback_data="all")]
-        ])
-        try:
-            await query.edit_message_text(text, reply_markup=kb, parse_mode="Markdown")
-        except:
-            pass
-        return
-    if key == "back":
-        try:
-            await query.edit_message_text("سلام! 👋\nقیمت لحظه‌ای رو انتخاب کن:", reply_markup=main_menu())
-        except:
-            pass
-
+async def show(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = update.message.text
+    price = get_price(name)
+    if price:
+        await update.message.reply_text(f"{name}: {price:,.0f} تومان")
+    else:
+        await update.message.reply_text("فعلاً قیمت در دسترس نیست، دوباره تلاش کن 🔄")
 
 if __name__ == "__main__":
-    threading.Thread(target=run_web, daemon=True).start()
-    if not TOKEN:
-        print("ERROR: BOT_TOKEN is empty! Web only mode")
-        import time
-        while True:
-            time.sleep(3600)
-    else:
-        app = ApplicationBuilder().token(TOKEN).build()
-        app.add_handler(CommandHandler("start", start))
-        app.add_handler(CallbackQueryHandler(button))
-        print("Bot is running...")
-        app.run_polling()
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, show))
+    print("Bot is running...")
+    app.run_polling()
