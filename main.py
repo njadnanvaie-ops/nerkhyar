@@ -1,114 +1,114 @@
-import os,threading,time,requests
-from http.server import BaseHTTPRequestHandler,HTTPServer
-from telegram import Update,InlineKeyboardButton,InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder,CommandHandler,CallbackQueryHandler,ContextTypes
-TOKEN=os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_TOKEN")
-CACHE={"time":0,"data":{}};HEADERS={"User-Agent":"Mozilla/5.0"}
-def run_dummy_server():
+import os
+import re
+import requests
+from bs4 import BeautifulSoup
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+
+def search_in_web(query):
     try:
-        port=int(os.environ.get("PORT",10000))
-        class H(BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200);self.end_headers();self.wfile.write(b"OK")
-            def log_message(self,*a):pass
-        HTTPServer(("0.0.0.0",port),H).serve_forever()
-    except:pass
-threading.Thread(target=run_dummy_server,daemon=True).start()
-def get_json(url,timeout=10):
+        url = f"https://html.duckduckgo.com/html/?q={query}"
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(url, headers=headers, timeout=15)
+        soup = BeautifulSoup(r.text, 'html.parser')
+        links = []
+        for a in soup.find_all('a', class_='result__a'):
+            links.append(a.get('href'))
+        return links[:5]
+    except:
+        return []
+
+def read_price_from_site(site_url, keywords):
     try:
-        r=requests.get(url,headers=HEADERS,timeout=timeout)
-        if r.status_code==200:return r.json()
-    except:pass
-    return None
-def P(v):
-    try:return float(str(v).replace(",","").replace("٬","").strip())
-    except:return None
-def fetch_prices(force=False):
-    if not force and time.time()-CACHE["time"]<30 and CACHE["data"]:return CACHE["data"]
-    data={}
-    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(site_url, headers=headers, timeout=10)
+        text = BeautifulSoup(r.text, 'html.parser').get_text()
+        for kw in keywords:
+            pattern = kw + r".{0,50}?([\d,]{6,})"
+            m = re.search(pattern, text)
+            if m:
+                return m.group(1)
+        return None
+    except:
+        return None
+
+def find_price_smart(name_fa, keywords):
+    query = f"قیمت {name_fa} امروز"
+    sites = search_in_web(query)
+    for site in sites:
+        price = read_price_from_site(site, keywords)
+        if price:
+            return price
+    return "---"
+
+def get_all_prices():
+    p = {}
+    p['dollar'] = find_price_smart("دلار", ["دلار", "USD"])
+    p['gold18'] = find_price_smart("طلای 18 عیار", ["18 عیار", "طلای 18"])
+    p['coin'] = find_price_smart("سکه تمام", ["سکه تمام"])
+    p['lira'] = find_price_smart("لیر ترکیه", ["لیر", "ترکیه"])
+    p['dinar_iq'] = find_price_smart("دینار عراق", ["دینار عراق"])
+    p['afghani'] = find_price_smart("افغانی", ["افغانی"])
+    p['manat_az'] = find_price_smart("منات آذربایجان", ["منات"])
+    p['dram'] = find_price_smart("درام ارمنستان", ["درام"])
+    p['manat_tm'] = find_price_smart("منات ترکمنستان", ["ترکمنستان"])
+    p['rupee_pk'] = find_price_smart("روپیه پاکستان", ["روپیه"])
+    p['dirham'] = find_price_smart("درهم امارات", ["درهم"])
+    p['riyal_qa'] = find_price_smart("ریال قطر", ["قطر"])
+    p['dinar_kw'] = find_price_smart("دینار کویت", ["کویت"])
+    p['rial_om'] = find_price_smart("ریال عمان", ["عمان"])
+    p['dinar_bh'] = find_price_smart("دینار بحرین", ["بحرین"])
+    p['riyal_sa'] = find_price_smart("ریال عربستان", ["عربستان"])
     try:
-        if j:data["tether"]=float(j["lastTradePrice"]);data["dollar"]=data["tether"]
-    except:pass
-    ounce=None
-    j=get_json("https://api.gold-api.com/price/XAU")
-    try:
-        if j:ounce=P(j.get("price"))
-    except:pass
-    if not ounce:
-        j=get_json("https://data-asg.goldprice.org/dbXRates/USD.json")
-        try:
-            if j and "items" in j and len(j["items"])>0:
-                it=j["items"][0];ounce=P(it.get("xauPrice")) or P(it.get("currUSD"))
-        except:pass
-    if not ounce:
-        j=get_json("https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=usd")
-        try:
-            if j and "pax-gold" in j:ounce=P(j["pax-gold"].get("usd"))
-        except:pass
-    try:
-        if ounce and "tether" in data:
-            g=ounce*data["tether"]/31.1034768*0.75;data["gold18"]=g;data["sekke_emami"]=g*10.35
-    except:pass
-    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/BTCIRT")
-    try:
-        if j:data["btc_toman"]=float(j["lastTradePrice"])
-    except:pass
-    j=get_json("https://apiv2.nobitex.ir/v3/orderbook/KASIRT")
-    try:
-        if j and j.get("lastTradePrice"):
-            data["kas_toman"]=float(j["lastTradePrice"])
-            if "tether" in data:data["kas_usd"]=data["kas_toman"]/data["tether"]
-    except:pass
-    if "kas_usd" not in data:
-        j=get_json("https://api.coinpaprika.com/v1/tickers/kas-kaspa")
-        try:
-            if j:
-                p=P(j.get("quotes",{}).get("USD",{}).get("price"))
-                if p:data["kas_usd"]=p
-        except:pass
-    if "kas_usd" not in data:
-        j=get_json("https://api.coingecko.com/api/v3/simple/price?ids=kaspa&vs_currencies=usd")
-        try:
-            if j and "kaspa" in j:data["kas_usd"]=float(j["kaspa"]["usd"])
-        except:pass
-    if "tether" in data:
-        if "btc_toman" in data:
-            try:data["btc_usd"]=data["btc_toman"]/data["tether"]
-            except:pass
-        if "kas_usd" in data and "kas_toman" not in data:
-            try:data["kas_toman"]=data["kas_usd"]*data["tether"]
-            except:pass
-    j=get_json("https://open.er-api.com/v6/latest/USD")
-    try:
-        if j and "rates" in j and "tether" in data:
-            r=j["rates"];t=data["tether"]
-            pairs={"afn":"AFN","pkr":"PKR","try":"TRY","iqd":"IQD","azn":"AZN","amd":"AMD","tmt":"TMT","aed":"AED","sar":"SAR","qar":"QAR","kwd":"KWD","bhd":"BHD","omr":"OMR"}
-            for k,c in pairs.items():
-                if c in r:data[k]=t/float(r[c])
-    except:pass
-    if data:CACHE["time"]=time.time();CACHE["data"]=data
-    return data
-def fmt(n):
-    try:return f"{int(float(n)):,}"
-    except:return "نامشخص"
-def main_menu():
-    kb=[[InlineKeyboardButton("💵 تتر | دلار",callback_data="tether")],[InlineKeyboardButton("🥇 طلا | 🪙 سکه",callback_data="gold")],[InlineKeyboardButton("₿ بیت‌کوین | کاسپا",callback_data="crypto")],[InlineKeyboardButton("🌍 پول همسایه‌ها",callback_data="neighbors")],[InlineKeyboardButton("🔄 بروزرسانی",callback_data="refresh")]]
-    return InlineKeyboardMarkup(kb)
-async def start(update:Update,context:ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("سلام 👋\nیکی رو انتخاب کن:",reply_markup=main_menu())
-async def button(update:Update,context:ContextTypes.DEFAULT_TYPE):
-    q=update.callback_query;await q.answer()
-    if q.data=="refresh":
-        data=fetch_prices(force=True);await q.edit_message_text("✅ بروز شد، یکی رو انتخاب کن:",reply_markup=main_menu());return
-    data=fetch_prices();txt="خطا"
-    if q.data=="tether":txt=f"💵 تتر: {fmt(data.get('tether'))} تومان\n💲 دلار: {fmt(data.get('dollar'))} تومان"
-    if q.data=="gold":txt=f"🥇 طلای ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان"
-    if q.data=="crypto":txt=f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('btc_usd'))} $\n\n🔷 کاسپا: {fmt(data.get('kas_toman'))} تومان\n💲 قیمت دلاری: {fmt(data.get('kas_usd'))} $"
-    if q.data=="neighbors":
-        txt="🌍 پول همسایه‌ها (به تومان):\n";names={"afn":"🇦🇫 افغانی","pkr":"🇵🇰 روپیه پاکستان","try":"🇹🇷 لیر ترکیه","iqd":"🇮🇶 دینار عراق","azn":"🇦🇿 منات آذربایجان","amd":"🇦🇲 درام ارمنستان","tmt":"🇹🇲 منات ترکمنستان","aed":"🇦🇪 درهم امارات","sar":"🇸🇦 ریال عربستان","qar":"🇶🇦 ریال قطر","kwd":"🇰🇼 دینار کویت","bhd":"🇧🇭 دینار بحرین","omr":"🇴🇲 ریال عمان"}
-        for k,name in names.items():
-            if k in data:txt+=f"{name}: {fmt(data[k])}\n"
-    await q.edit_message_text(txt,reply_markup=main_menu())
-if __name__=="__main__":
-    app=ApplicationBuilder().token(TOKEN).build();app.add_handler(CommandHandler("start",start));app.add_handler(CallbackQueryHandler(button));print("Bot started...");app.run_polling()
+        r = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,tether,kaspa&vs_currencies=usd", timeout=10).json()
+        p['btc'] = f"{r['bitcoin']['usd']:,}"
+        p['usdt'] = f"{r['tether']['usd']}"
+        p['kaspa'] = f"{r['kaspa']['usd']}"
+    except:
+        p['btc'] = p['usdt'] = p['kaspa'] = "---"
+    return p
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("سلام! بزن /price تا خودم برم توی وب بگردم 🔍")
+
+async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("دارم توی وب میگردم... 🔍 یه لحظه صبر کن")
+    p = get_all_prices()
+    msg = f"""📊 **قیمت لحظه‌ای**
+
+💵 دلار آمریکا: {p['dollar']}
+🥇 طلای ۱۸ عیار: {p['gold18']}
+🪙 سکه تمام: {p['coin']}
+
+🌍 **پول همسایه‌ها**
+🇹🇷 لیر ترکیه: {p['lira']}
+🇮🇶 دینار عراق: {p['dinar_iq']}
+🇦🇫 افغانی: {p['afghani']}
+🇦🇿 منات آذربایجان: {p['manat_az']}
+🇦🇲 درام ارمنستان: {p['dram']}
+🇹🇲 منات ترکمنستان: {p['manat_tm']}
+🇵🇰 روپیه پاکستان: {p['rupee_pk']}
+🇦🇪 درهم امارات: {p['dirham']}
+🇶🇦 ریال قطر: {p['riyal_qa']}
+🇰🇼 دینار کویت: {p['dinar_kw']}
+🇴🇲 ریال عمان: {p['rial_om']}
+🇧🇭 دینار بحرین: {p['dinar_bh']}
+🇸🇦 ریال عربستان: {p['riyal_sa']}
+
+₿ **کریپتو**
+₿ بیت کوین: {p['btc']} $
+💲 تتر: {p['usdt']} $
+🅺 کاسپا: {p['kaspa']} $
+"""
+    await update.message.reply_text(msg, parse_mode='Markdown')
+
+def main():
+    app = Application.builder().token(BOT_TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("price", price))
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
