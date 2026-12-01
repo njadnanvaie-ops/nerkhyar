@@ -167,13 +167,17 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except:
             pass
 
+
 if __name__ == "__main__":
+    threading.Thread(target=run_web, daemon=True).start()
     if not TOKEN:
-        print("ERROR: BOT_TOKEN is empty! Set it in Render Environment")
+        print("ERROR: BOT_TOKEN is empty! Web only mode")
+        import time
+        while True:
+            time.sleep(3600)
     else:
-        threading.Thread(target=run_web, daemon=True).start()
         app = ApplicationBuilder().token(TOKEN).build()
         app.add_handler(CommandHandler("start", start))
-        app.add_handler(CallbackQueryHandler(button))
+        app.add_handler(CallbackQueryHandler(button_handler))
         print("Bot is running...")
         app.run_polling()
