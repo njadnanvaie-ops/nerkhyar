@@ -3,9 +3,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, ContextTypes
 
-TOKEN = os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN")
+TOKEN = os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_TOKEN")
+CACHE = {"time": 0, "data": {}}
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-# ===== 1. پورت الکی برای سبز شدن رندر =====
 def run_dummy_server():
     try:
         port = int(os.environ.get("PORT", 10000))
@@ -14,78 +15,50 @@ def run_dummy_server():
                 self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
             def log_message(self, *a): pass
         HTTPServer(("0.0.0.0", port), H).serve_forever()
-    except Exception as e:
-        print("dummy server error:", e)
-
+    except: pass
 threading.Thread(target=run_dummy_server, daemon=True).start()
-
-# ===== 2. گرفتن قیمت با چند منبع - مخصوص ایران =====
-CACHE = {"time": 0, "data": {}}
-HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 def get_json(url, timeout=8):
     try:
         r = requests.get(url, headers=HEADERS, timeout=timeout)
-        if r.status_code == 200:
-            return r.json()
-    except Exception as e:
-        print("fetch fail", url, e)
+        if r.status_code == 200: return r.json()
+    except: pass
     return None
 
 def fetch_prices():
-    # اگه کمتر از 30 ثانیه گذشته، از کش استفاده کن
-    if time.time() - CACHE["time"] < 30 and CACHE["data"]:
-        return CACHE["data"]
-    
+    if time.time() - CACHE["time"] < 30 and CACHE["data"]: return CACHE["data"]
     data = {}
-    
-    # --- تتر و دلار از نوبیتکس (پایدارترین برای ایران) ---
+    # تتر
     j = get_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
     try:
-        if j:
-            data["tether"] = float(j["lastTradePrice"])
-            data["dollar"] = data["tether"]  # تتر = دلار بازار آزاد
+        if j: data["tether"] = float(j["lastTradePrice"]); data["dollar"] = data["tether"]
     except: pass
-
-    # --- بک‌آپ تتر از تترلند ---
-    if "tether" not in data:
-        j = get_json("https://api.tetherland.com/currencies")
-        try:
-            if j:
-                for k, v in j.get("data", {}).get("currencies", {}).items():
-                    if k == "USDT":
-                        data["tether"] = float(v["price"])
-        except: pass
-
-    # --- بک‌آپ دلار از بن‌بست ---
-    if "dollar" not in data:
-        j = get_json("https://api.bonbast.com/v2/")
-        try:
-            if j:
-                data["dollar"] = float(str(j["usd1"]).replace(",", ""))
-        except: pass
-
-    # --- طلا و سکه از TGJU ---
-    j = get_json("https://api.tgju.org/v1/market/indicator/summary-table-data/sterling", timeout=10)
-    try:
-        if j and "data" in j:
-            # این API ساختارش عوض میشه، پس با احتیاط میخونیم
-            pass
-    except: pass
-
-    # --- طلا و سکه از منبع دوم ---
-    j = get_json("https://api.navasan.tech/latest/?api_key=free", timeout=8)
+    # طلا و سکه
+    j = get_json("https://api.navasan.tech/latest/?api_key=free")
     try:
         if j:
-            if "sekke" in j: data["sekke"] = float(j["sekke"]["value"])
-            if "sekke_emami" in j: data["sekke_emami"] = float(j["sekke_emami"]["value"])
             if "geram18" in j: data["gold18"] = float(j["geram18"]["value"])
-            if "usd" in j and "dollar" not in data: data["dollar"] = float(j["usd"]["value"])
+            if "sekke_emami" in j: data["sekke_emami"] = float(j["sekke_emami"]["value"])
     except: pass
-
-    if data:
-        CACHE["time"] = time.time()
-        CACHE["data"] = data
+    # بیتکوین و کاسپا
+    j = get_json("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,kaspa&vs_currencies=usd")
+    try:
+        if j:
+            if "bitcoin" in j: data["btc_usd"] = float(j["bitcoin"]["usd"])
+            if "kaspa" in j: data["kas_usd"] = float(j["kaspa"]["usd"])
+            if "tether" in data:
+                if "btc_usd" in data: data["btc_toman"] = data["btc_usd"] * data["tether"]
+                if "kas_usd" in data: data["kas_toman"] = data["kas_usd"] * data["tether"]
+    except: pass
+    # همسایه‌ها
+    j = get_json("https://open.er-api.com/v6/latest/USD")
+    try:
+        if j and "rates" in j and "tether" in data:
+            r, t = j["rates"], data["tether"]
+            for key, code in {"afn":"AFN","pkr":"PKR","try":"TRY","iqd":"IQD","azn":"AZN","amd":"AMD","tmt":"TMT","aed":"AED","sar":"SAR","qar":"QAR","kwd":"KWD","bhd":"BHD","omr":"OMR"}.items():
+                if code in r: data[key] = t / float(r[code])
+    except: pass
+    if data: CACHE["time"] = time.time(); CACHE["data"] = data
     return data
 
 def fmt(n):
@@ -95,54 +68,33 @@ def fmt(n):
 def main_menu():
     kb = [
         [InlineKeyboardButton("💵 تتر | دلار", callback_data="tether")],
-        [InlineKeyboardButton("🥇 طلا ۱۸ عیار", callback_data="gold")],
-        [InlineKeyboardButton("🪙 سکه امامی", callback_data="sekke")],
+        [InlineKeyboardButton("🥇 طلا | 🪙 سکه", callback_data="gold")],
+        [InlineKeyboardButton("₿ بیت‌کوین | کاسپا", callback_data="crypto")],
+        [InlineKeyboardButton("🌍 پول همسایه‌ها", callback_data="neighbors")],
         [InlineKeyboardButton("🔄 بروزرسانی", callback_data="refresh")],
     ]
     return InlineKeyboardMarkup(kb)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "سلام 👋\nبه ربات نرخ‌یار خوش اومدی\nیکی رو انتخاب کن:",
-        reply_markup=main_menu()
-    )
+    await update.message.reply_text("سلام 👋\nیکی رو انتخاب کن:", reply_markup=main_menu())
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    await q.answer()
-    data = fetch_prices()
-    
+    q = update.callback_query; await q.answer(); data = fetch_prices()
     if q.data == "tether":
-        if "tether" in data:
-            txt = f"💵 **تتر:** {fmt(data['tether'])} تومان\n💵 **دلار آزاد:** {fmt(data.get('dollar', data['tether']))} تومان"
-        else:
-            txt = "❌ قیمت فعلاً در دسترس نیست، 1 دقیقه دیگه دوباره بزن\n(منبع قیمت قطع شده)"
+        txt = f"💵 تتر: {fmt(data.get('tether'))} تومان\n💵 دلار: {fmt(data.get('dollar'))} تومان" if "tether" in data else "❌ فعلا در دسترس نیست"
     elif q.data == "gold":
-        if "gold18" in data:
-            txt = f"🥇 **طلا ۱۸ عیار:** {fmt(data['gold18'])} تومان"
-        else:
-            txt = "❌ قیمت طلا فعلاً در دسترس نیست"
-    elif q.data == "sekke":
-        if "sekke_emami" in data:
-            txt = f"🪙 **سکه امامی:** {fmt(data['sekke_emami'])} تومان"
-        else:
-            txt = "❌ قیمت سکه فعلاً در دسترس نیست"
+        txt = f"🥇 طلا ۱۸ عیار: {fmt(data.get('gold18'))} تومان\n🪙 سکه امامی: {fmt(data.get('sekke_emami'))} تومان" if "gold18" in data else "❌ فعلا در دسترس نیست"
+    elif q.data == "crypto":
+        txt = f"₿ بیت‌کوین: {fmt(data.get('btc_toman'))} تومان\n⚡ کاسپا: {fmt(data.get('kas_toman'))} تومان" if "btc_usd" in data else "❌ فعلا در دسترس نیست"
+    elif q.data == "neighbors":
+        txt = f"🇦🇫 افغانی: {fmt(data.get('afn'))}\n🇵🇰 پاکستان: {fmt(data.get('pkr'))}\n🇹🇷 لیر: {fmt(data.get('try'))}\n🇮🇶 دینار عراق: {fmt(data.get('iqd'))}\n🇦🇿 منات آذربایجان: {fmt(data.get('azn'))}\n🇦🇲 درام: {fmt(data.get('amd'))}\n🇹🇲 منات ترکمنستان: {fmt(data.get('tmt'))}\n🇦🇪 درهم: {fmt(data.get('aed'))}\n🇸🇦 ریال سعودی: {fmt(data.get('sar'))}\n🇶🇦 ریال قطر: {fmt(data.get('qar'))}\n🇰🇼 دینار کویت: {fmt(data.get('kwd'))}\n🇧🇭 دینار بحرین: {fmt(data.get('bhd'))}\n🇴🇲 ریال عمان: {fmt(data.get('omr'))}" if "afn" in data else "❌ فعلا در دسترس نیست"
     elif q.data == "refresh":
-        txt = "🔄 بروز شد، یکی رو انتخاب کن"
-        await q.edit_message_text(txt, reply_markup=main_menu())
-        return
-    else:
-        txt = "انتخاب کن:"
-    
-    await q.edit_message_text(txt, reply_markup=main_menu(), parse_mode="Markdown")
+        await q.edit_message_text("🔄 بروز شد", reply_markup=main_menu()); return
+    else: txt = "انتخاب کن:"
+    await q.edit_message_text(txt, reply_markup=main_menu())
 
 if __name__ == "__main__":
-    print("Bot starting...")
-    if not TOKEN:
-        print("ERROR: BOT_TOKEN not set!")
-    else:
-        app = ApplicationBuilder().token(TOKEN).build()
-        app.add_handler(CommandHandler("start", start))
-        app.add_handler(CallbackQueryHandler(button))
-        print("Bot started - polling...")
-        app.run_polling()
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(button))
+    app.run_polling()
