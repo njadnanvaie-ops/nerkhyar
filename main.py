@@ -1,24 +1,40 @@
-
 import os
 import requests
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 TOKEN = os.getenv("BOT_TOKEN")
-
-# برای اینکه سایت‌ها ما رو ربات تشخیص ندن و بلاک نکنن
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 def get_brs():
-    try:
-        r = requests.get("https://api.allorigins.win/raw?url=https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json", headers=HEADERS, timeout=20)
-        # brsapi لیست میده، ما تبدیلش میکنیم به دیکشنری
-        out = {}
-        for item in d:
-            out[item.get('symbol', '')] = item.get('price')
-        return out
-    except:
-        return {}
+    urls = [
+        "https://api.allorigins.win/raw?url=https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json",
+        "https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json",
+    ]
+    for url in urls:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=20)
+            data = r.json()
+            out = {}
+            items = data if isinstance(data, list) else data.get("data", [])
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                # کلیدها رو کوچیک میکنیم که Symbol و symbol فرقی نکنه
+                low = {str(k).lower(): v for k, v in item.items()}
+                sym = low.get("symbol") or low.get("name") or low.get("title") or ""
+                price = low.get("price") or low.get("p") or low.get("value") or 0
+                if sym and price:
+                    out[str(sym)] = price
+                    # اسم فارسی رو هم ذخیره میکنیم
+                    if low.get("name"):
+                        out[str(low.get("name"))] = price
+            if out:
+                return out
+        except Exception as e:
+            print("BRS error:", e)
+            continue
+    return {}
 
 def get_nobitex_usdt():
     try:
@@ -28,23 +44,31 @@ def get_nobitex_usdt():
         return None
 
 def get_price(name):
-    brs = get_brs()
-    # اسم‌ها در BRS
-    mapping = {
-        "دلار آمریکا": "USD",
-        "یورو": "EUR",
-        "تتر": "USDT",
-        "طلای 18 عیار": "GOLD_18",
-        "سکه امامی": "SEKE_EMAMI",
-    }
     if name == "تتر":
         usdt = get_nobitex_usdt()
         if usdt:
             return usdt
-    # تلاش از BRS
-    key = mapping.get(name)
-    if key and key in brs and brs[key]:
-        return float(str(brs[key]).replace(",", ""))
+    brs = get_brs()
+    mapping = {
+        "دلار آمریکا": ["USD", "دلار", "دلار آمریکا"],
+        "یورو": ["EUR", "یورو"],
+        "طلای 18 عیار": ["GOLD_18", "18", "طلای 18 عیار", "گرم طلای 18 عیار"],
+        "سکه امامی": ["SEKE_EMAMI", "سکه امامی", "سکه تمام بهار آزادی طرح جدید"],
+        "تتر": ["USDT", "تتر"],
+    }
+    for key in mapping.get(name, [name]):
+        if key in brs and brs[key]:
+            try:
+                return float(str(brs[key]).replace(",", ""))
+            except:
+                continue
+    # اگه کلید دقیق پیدا نشد، دنبال اسم فارسی بگرد
+    for k, v in brs.items():
+        if name in str(k):
+            try:
+                return float(str(v).replace(",", ""))
+            except:
+                continue
     return None
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
