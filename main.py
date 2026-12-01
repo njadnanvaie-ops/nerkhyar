@@ -11,8 +11,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 def get_brs():
     try:
-        r = requests.get("https://brsapi.ir/Api/Market/Gold_Currency_Crypto.php", headers=HEADERS, timeout=10)
-        d = r.json()
+        r = requests.get("https://api.allorigins.win/raw?url=https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json", headers=HEADERS, timeout=20)
         # brsapi لیست میده، ما تبدیلش میکنیم به دیکشنری
         out = {}
         for item in d:
