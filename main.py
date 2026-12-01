@@ -46,17 +46,33 @@ _cache = {"currency": None, "crypto": {}}
 
 CURRENCY_SOURCES = [
     "https://brsapi.ir/FreeTsetmcBourseApi/Api_Free_Gold_Currency.json",
+    "https://nerkh.jahankhahan.shop/data/live.json",
 ]
+
+def _normalize(data):
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        # فرمت سایت دوم رو به فرمت سایت اول تبدیل میکنیم
+        out = []
+        items = data.get("rates") or data.get("data") or data
+        if isinstance(items, dict):
+            for k, v in items.items():
+                price = v.get("price") if isinstance(v, dict) else v
+                if price:
+                    out.append({"name": k, "price": price})
+        return out
+    return []
 
 def get_currency_list():
     headers = {"User-Agent": "Mozilla/5.0"}
     for url in CURRENCY_SOURCES:
         try:
-            r = requests.get(url, headers=headers, timeout=15)
+            r = requests.get(url, headers=headers, timeout=10)
             if r.status_code != 200:
                 continue
-            data = r.json()
-            if isinstance(data, list) and len(data) > 0:
+            data = _normalize(r.json())
+            if data:
                 _cache["currency"] = data
                 return data
         except Exception as e:
