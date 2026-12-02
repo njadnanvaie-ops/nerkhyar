@@ -21,9 +21,19 @@ def keep_alive():
 CACHE = {"data": None, "time": 0, "source": "", "crypto": None, "crypto_time": 0}
 
 def clean_price(x):
-    if isinstance(x, (int, float)): return int(x)
+    # TGJU قیمت رو به ریال میده، تقسیم بر 10 میکنیم تا تومان بشه
+    if isinstance(x, (int, float)): return int(x // 10)
     if isinstance(x, str):
         x = x.replace(",", "").replace("تومان", "").replace("ریال", "").strip()
+        try: return int(int(float(x)) // 10)
+        except: return 0
+    return 0
+
+def clean_dollar(x):
+    # برای انس طلا که به دلاره، تقسیم نمیکنیم
+    if isinstance(x, (int, float)): return int(x)
+    if isinstance(x, str):
+        x = x.replace(",", "").strip()
         try: return int(float(x))
         except: return 0
     return 0
@@ -48,6 +58,9 @@ def parse_json(data):
         if not isinstance(it, dict): continue
         t = str(it.get("title") or it.get("name") or it.get("symbol") or "").strip()
         p = clean_price(it.get("p") or it.get("price") or it.get("value") or it.get("last") or 0)
+        # انس طلا رو جدا با clean_dollar میخونیم
+        if "انس طلا" in t:
+            p = clean_dollar(it.get("p") or it.get("price") or it.get("value") or it.get("last") or 0)
         if t and p: mp[t] = p
     return mp
 
@@ -58,7 +71,11 @@ def parse_html(html):
             "طلای 18 عیار", "طلای 24 عیار", "سکه امامی", "بهار آزادی", "نیم سکه", "ربع سکه", "سکه گرمی", "نقره", "انس طلا", "مثقال طلا"]
     for k in keys:
         m = re.search(re.escape(k) + r"[^0-9]{0,100}([\d,]{5,})", html)
-        if m: mp[k] = clean_price(m.group(1))
+        if m:
+            if k == "انس طلا":
+                mp[k] = clean_dollar(m.group(1))
+            else:
+                mp[k] = clean_price(m.group(1))
     return mp
 
 def fetch_one(url):
