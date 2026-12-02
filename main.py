@@ -156,26 +156,96 @@ def get_prices():
 def get_crypto():
     if CACHE["crypto"] and time.time() - CACHE["crypto_time"] < 120:
         return CACHE["crypto"]
+    res = {"btc": 0, "eth": 0, "usdt": 1.0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
+
+    # 1 - CoinGecko
     try:
-        symbols = {"btc": "BTCUSDT", "eth": "ETHUSDT", "usdt": "USDTUSDT", "doge": "DOGEUSDT", "trx": "TRXUSDT", "ton": "TONUSDT", "kas": "KASUSDT"}
-        res = {"btc": 0, "eth": 0, "usdt": 1.0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
-        for k, sym in symbols.items():
-            try:
-                r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={sym}", timeout=5)
-                price = float(r.json().get("price", 0))
-                if sym == "USDTUSDT":
-                    res[k] = 1.0
-                else:
-                    res[k] = price
-            except:
-                continue
-        if res["btc"]:
-            CACHE["crypto"] = res
-            CACHE["crypto_time"] = time.time()
-            return res
+        r = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,dogecoin,tron,toncoin,kaspa&vs_currencies=usd", timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+        d = r.json()
+        if d.get("bitcoin", {}).get("usd"):
+            res["btc"] = float(d["bitcoin"]["usd"])
+            res["eth"] = float(d.get("ethereum", {}).get("usd", 0))
+            res["doge"] = float(d.get("dogecoin", {}).get("usd", 0))
+            res["trx"] = float(d.get("tron", {}).get("usd", 0))
+            res["ton"] = float(d.get("toncoin", {}).get("usd", 0))
+            res["kas"] = float(d.get("kaspa", {}).get("usd", 0))
+            print("CRYPTO OK: CoinGecko")
     except Exception as e:
-        print("BINANCE FAIL:", e)
-    return CACHE["crypto"] or {"btc": 0, "eth": 0, "usdt": 1.0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
+        print("Gecko fail:", e)
+
+    # 2 - Coinbase (اگه گکو نشد)
+    if not res["btc"]:
+        try:
+            for k, sym in {"btc": "BTC", "eth": "ETH", "doge": "DOGE", "trx": "TRX"}.items():
+                rr = requests.get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot", timeout=5)
+                res[k] = float(rr.json()["data"]["amount"])
+            print("CRYPTO OK: Coinbase")
+        except Exception as e:
+            print("Coinbase fail:", e)
+
+    # 3 - Kraken
+    if not res["btc"]:
+        try:
+            r = requests.get("https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,DOGEUSD,TRXUSD", timeout=8)
+            d = r.json()["result"]
+            res["btc"] = float(list(d.values())[0]["c"][0])
+            # کراکن اسماش فرق میکنه، فقط بیت رو برمیداریم بقیه از بعدی
+            print("CRYPTO OK: Kraken")
+        except Exception as e:
+            print("Kraken fail:", e)
+
+    # 4 - CoinPaprika
+    if not res["btc"]:
+        try:
+            r = requests.get("https://api.coinpaprika.com/v1/tickers/btc-bitcoin,eth-ethereum,doge-dogecoin,trx-tron,ton-toncoin", timeout=8)
+            d = {x["id"]: x["quotes"]["USD"]["price"] for x in r.json()}
+            res["btc"] = d.get("btc-bitcoin", 0)
+            res["eth"] = d.get("eth-ethereum", 0)
+            res["doge"] = d.get("doge-dogecoin", 0)
+            res["trx"] = d.get("trx-tron", 0)
+            res["ton"] = d.get("ton-toncoin", 0)
+            print("CRYPTO OK: Paprika")
+        except Exception as e:
+            print("Paprika fail:", e)
+
+    # 5 - CryptoCompare (خیلی قوی)
+    if not res["btc"]:
+        try:
+            r = requests.get("https://min-api.cryptocompare.com/data/pricemulti?fsyms=BTC,ETH,DOGE,TRX,TON,KAS&tsyms=USD", timeout=8)
+            d = r.json()
+            res["btc"] = float(d.get("BTC", {}).get("USD", 0))
+            res["eth"] = float(d.get("ETH", {}).get("USD", 0))
+            res["doge"] = float(d.get("DOGE", {}).get("USD", 0))
+            res["trx"] = float(d.get("TRX", {}).get("USD", 0))
+            res["ton"] = float(d.get("TON", {}).get("USD", 0))
+            res["kas"] = float(d.get("KAS", {}).get("USD", 0))
+            print("CRYPTO OK: CryptoCompare")
+        except Exception as e:
+            print("Compare fail:", e)
+
+    # 6 - نوبیتکس (آخرین شانس)
+    if not res["btc"]:
+        try:
+            r = requests.get("https://apiv2.nobitex.ir/market/stats", params={"srcCurrency": "btc,eth,usdt,doge,trx,ton", "dstCurrency": "rls"}, timeout=8)
+            stats = r.json()['stats']
+            usdt_toman = float(stats['usdt-rls']['latest']) / 10
+            def to_usd(key):
+                v = float(stats[key]['latest']) / 10
+                return round(v / usdt_toman, 4) if v and usdt_toman else 0
+            res["btc"] = to_usd('btc-rls')
+            res["eth"] = to_usd('eth-rls')
+            res["doge"] = to_usd('doge-rls')
+            res["trx"] = to_usd('trx-rls')
+            res["ton"] = to_usd('ton-rls')
+            print("CRYPTO OK: Nobitex")
+        except Exception as e:
+            print("Nobitex fail:", e)
+
+    if res["btc"]:
+        CACHE["crypto"] = res
+        CACHE["crypto_time"] = time.time()
+        return res
+    return CACHE["crypto"] or res
 def update_background():
     while True:
         try:
