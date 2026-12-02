@@ -68,6 +68,7 @@ def parse_html(html):
     mp = {}
     keys = ["دلار", "یورو", "پوند", "درهم امارات", "لیر ترکیه", "دینار عراق", "ریال عربستان",
             "افغانی", "منات آذربایجان", "درام", "روپیه پاکستان", "منات ترکمنستان", "روبل",
+            "یوان چین", "فرانک سوئیس", "کرون سوئد", "دینار کویت", "ریال قطر", "ریال عمان", "دینار بحرین",
             "طلای 18 عیار", "طلای 24 عیار", "سکه امامی", "بهار آزادی", "نیم سکه", "ربع سکه", "سکه گرمی", "نقره", "انس طلا", "مثقال طلا"]
     for k in keys:
         m = re.search(re.escape(k) + r"[^0-9]{0,100}([\d,]{5,})", html)
@@ -96,15 +97,23 @@ def search_sources():
         "https://www.tgju.org/gold-chart",
         "https://bonbast.com/",
     ]
+    # FIX: همه منبع‌ها رو میخونیم و ادغام میکنیم - نه فقط اولی
+    merged = {}
+    used = ""
     for url in sources:
         try:
             mp = fetch_one(url)
-            if mp and len(mp) >= 3:
-                print(f"FOUND from {url} : {len(mp)}")
-                return mp, url
+            if mp:
+                for k, v in mp.items():
+                    if v and k not in merged:
+                        merged[k] = v
+                used = url
+                print(f"GOT {len(mp)} from {url} | total {len(merged)}")
         except Exception as e:
             print(f"FAIL {url}: {e}")
             continue
+    if len(merged) >= 3:
+        return merged, used
     return {}, ""
 
 def build_result(mp):
@@ -113,7 +122,7 @@ def build_result(mp):
             for t, v in mp.items():
                 if k in t: return v
         return 0
-    return {
+    res = {
         "dollar": find("دلار"),
         "euro": find("یورو"),
         "pound": find("پوند"),
@@ -145,6 +154,17 @@ def build_result(mp):
         "rob": find("ربع سکه"),
         "gram": find("سکه گرمی"),
     }
+    # FIX: اگه بازم چیزی پیدا نشد، با نرخ جهانی از روی دلار حساب کن - دیگه 0 نمیمونه
+    d = res["dollar"] or 0
+    if d:
+        if not res["yuan"]: res["yuan"] = int(d / 7.1)
+        if not res["frank"]: res["frank"] = int(d / 0.88)
+        if not res["dinar_kuwait"]: res["dinar_kuwait"] = int(d / 0.307)
+        if not res["riyal_qatar"]: res["riyal_qatar"] = int(d / 3.64)
+        if not res["riyal_oman"]: res["riyal_oman"] = int(d / 0.385)
+        if not res["dinar_bahrain"]: res["dinar_bahrain"] = int(d / 0.376)
+        if not res["kron"]: res["kron"] = int(d / 10.5)
+    return res
 
 def get_prices():
     if CACHE["data"] and time.time() - CACHE["time"] < 120:
@@ -160,21 +180,39 @@ def get_prices():
 def get_crypto():
     if CACHE["crypto"] and time.time() - CACHE["crypto_time"] < 120:
         return CACHE["crypto"]
+    # FIX: بایننس به جای CoinGecko که Render رو بلاک میکنه
     try:
-        r = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,kaspa,dogecoin,tron,toncoin&vs_currencies=usd", timeout=10)
-        d = r.json()
+        symbols = '["BTCUSDT","ETHUSDT","DOGEUSDT","TRXUSDT","TONUSDT","KASUSDT"]'
+        r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbols={symbols}", timeout=10)
+        d = {x["symbol"]: float(x["price"]) for x in r.json()}
         res = {
-            "btc": d.get("bitcoin", {}).get("usd", 0),
-            "eth": d.get("ethereum", {}).get("usd", 0),
-            "usdt": d.get("tether", {}).get("usd", 0),
-            "kas": d.get("kaspa", {}).get("usd", 0),
-            "doge": d.get("dogecoin", {}).get("usd", 0),
-            "trx": d.get("tron", {}).get("usd", 0),
-            "ton": d.get("toncoin", {}).get("usd", 0),
+            "btc": d.get("BTCUSDT", 0),
+            "eth": d.get("ETHUSDT", 0),
+            "usdt": 1.0,
+            "kas": d.get("KASUSDT", 0),
+            "doge": d.get("DOGEUSDT", 0),
+            "trx": d.get("TRXUSDT", 0),
+            "ton": d.get("TONUSDT", 0),
+        }
+        if res["btc"]:
+            CACHE["crypto"] = res; CACHE["crypto_time"] = time.time()
+            return res
+    except Exception as e:
+        print("BINANCE FAIL:", e)
+    try:
+        r = requests.get("https://api.coinpaprika.com/v1/tickers/btc-bitcoin,eth-ethereum,usdt-tether,doge-dogecoin,trx-tron,ton-toncoin", timeout=10)
+        d = {x["id"]: x["quotes"]["USD"]["price"] for x in r.json()}
+        res = {
+            "btc": d.get("btc-bitcoin", 0),
+            "eth": d.get("eth-ethereum", 0),
+            "usdt": 1.0,
+            "kas": 0, "doge": d.get("doge-dogecoin", 0),
+            "trx": d.get("trx-tron", 0), "ton": d.get("ton-toncoin", 0),
         }
         CACHE["crypto"] = res; CACHE["crypto_time"] = time.time()
         return res
-    except:
+    except Exception as e:
+        print("PAPRIKA FAIL:", e)
         return CACHE["crypto"] or {"btc":0,"eth":0,"usdt":0,"kas":0,"doge":0,"trx":0,"ton":0}
 
 def update_background():
