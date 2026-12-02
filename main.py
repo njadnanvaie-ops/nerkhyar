@@ -5,9 +5,8 @@ from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 TOKEN = os.environ.get("BOT_TOKEN")
-CHANNEL_ID = os.environ.get("CHANNEL_ID")  # مثل -1001234567890 - اگه نداری خالی بذار
+CHANNEL_ID = os.environ.get("CHANNEL_ID")
 
-# ============ سرور برای روشن موندن در Render ============
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"Bot is alive")
@@ -17,11 +16,9 @@ def keep_alive():
     port = int(os.environ.get("PORT", 10000))
     Thread(target=lambda: HTTPServer(("0.0.0.0", port), Handler).serve_forever(), daemon=True).start()
 
-# ============ حافظه ============
 CACHE = {"data": None, "time": 0, "source": "", "crypto": None, "crypto_time": 0}
 
 def clean_price(x):
-    # TGJU قیمت رو به ریال میده، تقسیم بر 10 میکنیم تا تومان بشه
     if isinstance(x, (int, float)): return int(x // 10)
     if isinstance(x, str):
         x = x.replace(",", "").replace("تومان", "").replace("ریال", "").strip()
@@ -30,7 +27,6 @@ def clean_price(x):
     return 0
 
 def clean_dollar(x):
-    # برای انس طلا که به دلاره، تقسیم نمیکنیم
     if isinstance(x, (int, float)): return int(x)
     if isinstance(x, str):
         x = x.replace(",", "").strip()
@@ -42,7 +38,6 @@ def f(v):
     try: return f"{int(float(v)):,}"
     except: return str(v)
 
-# ============ خواندن قیمت ارز و طلا ============
 def parse_json(data):
     mp = {}
     items = []
@@ -58,7 +53,6 @@ def parse_json(data):
         if not isinstance(it, dict): continue
         t = str(it.get("title") or it.get("name") or it.get("symbol") or "").strip()
         p = clean_price(it.get("p") or it.get("price") or it.get("value") or it.get("last") or 0)
-        # انس طلا رو جدا با clean_dollar میخونیم
         if "انس طلا" in t:
             p = clean_dollar(it.get("p") or it.get("price") or it.get("value") or it.get("last") or 0)
         if t and p: mp[t] = p
@@ -88,16 +82,10 @@ def fetch_one(url):
 
 def search_sources():
     sources = [
-        "https://api.tgju.org/v1/market/indicator/summary-table-data/currency",
-        "https://www.tgju.org/api/v1/market/indicator/summary-table-data/currency",
-        "https://api.tgju.org/v1/market/indicator/summary-table-data/gold",
-        "https://api.tgju.org/v1/market/indicator/summary-table-data/coin",
-        "https://www.tgju.org/",
-        "https://www.tgju.org/currency",
-        "https://www.tgju.org/gold-chart",
-        "https://bonbast.com/",
+        "https://brsapi.ir/FreeTgjuApi?ostan=tehran",
+        "https://api.alanchand.com/v1/prices",
+        "https://www.bonbast.com/",
     ]
-    # FIX: همه منبع‌ها رو میخونیم و ادغام میکنیم - نه فقط اولی
     merged = {}
     used = ""
     for url in sources:
@@ -112,6 +100,14 @@ def search_sources():
         except Exception as e:
             print(f"FAIL {url}: {e}")
             continue
+    try:
+        r = requests.get("https://apiv2.nobitex.ir/market/stats", params={"srcCurrency": "usdt", "dstCurrency": "rls"}, timeout=10)
+        usdt = int(float(r.json()['stats']['usdt-rls']['latest']) / 10)
+        if usdt > 10000:
+            merged["دلار"] = usdt
+            print(f"GOT Dollar from Nobitex: {usdt}")
+    except Exception as e:
+        print(f"FAIL Nobitex dollar: {e}")
     if len(merged) >= 3:
         return merged, used
     return {}, ""
@@ -154,7 +150,6 @@ def build_result(mp):
         "rob": find("ربع سکه"),
         "gram": find("سکه گرمی"),
     }
-    # FIX: اگه بازم چیزی پیدا نشد، با نرخ جهانی از روی دلار حساب کن - دیگه 0 نمیمونه
     d = res["dollar"] or 0
     if d:
         if not res["yuan"]: res["yuan"] = int(d / 7.1)
@@ -180,7 +175,32 @@ def get_prices():
 def get_crypto():
     if CACHE["crypto"] and time.time() - CACHE["crypto_time"] < 120:
         return CACHE["crypto"]
-    # FIX: بایننس به جای CoinGecko که Render رو بلاک میکنه
+    try:
+        r = requests.get("https://apiv2.nobitex.ir/market/stats", params={"srcCurrency": "btc,eth,usdt,doge,trx,ton", "dstCurrency": "rls"}, timeout=10)
+        stats = r.json()['stats']
+        usdt_toman = float(stats['usdt-rls']['latest']) / 10
+        def to_usd(key):
+            v = float(stats[key]['latest']) / 10
+            return round(v / usdt_toman, 4) if v and usdt_toman else 0
+        res = {
+            "btc": to_usd('btc-rls'),
+            "eth": to_usd('eth-rls'),
+            "usdt": 1.0,
+            "kas": 0,
+            "doge": to_usd('doge-rls'),
+            "trx": to_usd('trx-rls'),
+            "ton": to_usd('ton-rls'),
+        }
+        try:
+            rb = requests.get("https://api.binance.com/api/v3/ticker/price?symbol=KASUSDT", timeout=5)
+            res["kas"] = float(rb.json().get("price", 0))
+        except: pass
+        if res["btc"]:
+            CACHE["crypto"] = res; CACHE["crypto_time"] = time.time()
+            print("Crypto OK via Nobitex:", res["btc"])
+            return res
+    except Exception as e:
+        print("Nobitex Crypto FAIL:", e)
     try:
         symbols = '["BTCUSDT","ETHUSDT","DOGEUSDT","TRXUSDT","TONUSDT","KASUSDT"]'
         r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbols={symbols}", timeout=10)
@@ -218,145 +238,4 @@ def get_crypto():
 def update_background():
     while True:
         try:
-            mp, src = search_sources()
-            if mp:
-                CACHE["data"] = build_result(mp); CACHE["time"] = time.time(); CACHE["source"] = src
-                print("CACHE UPDATED:", src)
-            get_crypto()
-        except Exception as e: print("BG error", e)
-        time.sleep(120)
-
-# ============ متن‌ها ============
-def full_text():
-    p = get_prices(); c = get_crypto()
-    if not p: return None
-    return f"""📊 **قیمت لحظه‌ای بازار ایران**
-
-💵 **ارز**
-💵 دلار آمریکا: {f(p['dollar'])} تومان
-💶 یورو: {f(p['euro'])} تومان
-💷 پوند انگلیس: {f(p['pound'])} تومان
-🇦🇪 درهم امارات: {f(p['derham'])} تومان
-🇹🇷 لیر ترکیه: {f(p['lira'])} تومان
-🇮🇶 دینار عراق: {f(p['dinar_iraq'])} تومان
-🇸🇦 ریال عربستان: {f(p['riyal_saudi'])} تومان
-🇦🇫 افغانی افغانستان: {f(p['afghani'])} تومان
-🇦🇿 منات آذربایجان: {f(p['manat'])} تومان
-🇦🇲 درام ارمنستان: {f(p['dram'])} تومان
-🇵🇰 روپیه پاکستان: {f(p['rupee_pak'])} تومان
-🇹🇲 منات ترکمنستان: {f(p['manat_turk'])} تومان
-🇷🇺 روبل روسیه: {f(p['ruble'])} تومان
-🇨🇳 یوان چین: {f(p['yuan'])} تومان
-🇨🇭 فرانک سوئیس: {f(p['frank'])} تومان
-🇰🇼 دینار کویت: {f(p['dinar_kuwait'])} تومان
-🇶🇦 ریال قطر: {f(p['riyal_qatar'])} تومان
-🇴🇲 ریال عمان: {f(p['riyal_oman'])} تومان
-
-✨ **طلا و سکه**
-✨ طلای 18 عیار: {f(p['tala18'])} تومان
-✨ طلای 24 عیار: {f(p['tala24'])} تومان
-⚖️ مثقال طلا: {f(p['mithqal'])} تومان
-🌍 انس طلا: {f(p['ons'])} دلار
-🥈 نقره: {f(p['silver'])} تومان
-🪙 سکه امامی: {f(p['sekkeh'])} تومان
-🪙 سکه بهار آزادی: {f(p['bahar'])} تومان
-🪙 نیم سکه: {f(p['nim'])} تومان
-🪙 ربع سکه: {f(p['rob'])} تومان
-🪙 سکه گرمی: {f(p['gram'])} تومان
-
-₿ **کریپتو**
-₿ بیت کوین: ${f(c['btc'])}
-Ξ اتریوم: ${f(c['eth'])}
-💲 تتر: ${c['usdt']}
-🟣 کاسپا: ${c['kas']}
-🐶 دوج کوین: ${c['doge']}
-🔺 ترون: ${c['trx']}
-💎 تون کوین: ${c['ton']}
-
-📡 منبع: {CACHE.get('source','')[:40]}
-⏰ آپدیت خودکار هر ساعت در کانال
-"""
-
-KEYBOARD = [
-    ["💵 دلار آمریکا", "💶 یورو"],
-    ["🇹🇷 لیر ترکیه", "🇦🇪 درهم امارات"],
-    ["🇮🇶 دینار عراق", "🇸🇦 ریال عربستان"],
-    ["🇦🇫 افغانی", "🇦🇿 منات آذربایجان"],
-    ["🇦🇲 درام", "🇵🇰 روپیه پاکستان"],
-    ["🇹🇲 منات ترکمنستان", "🇷🇺 روبل روسیه"],
-    ["✨ طلای 18 عیار", "🥈 نقره"],
-    ["🪙 سکه امامی", "🪙 نیم سکه"],
-    ["🪙 ربع سکه", "🪙 سکه گرمی"],
-    ["₿ بیت کوین", "💲 تتر"],
-    ["📊 همه قیمت‌ها"],
-]
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    markup = ReplyKeyboardMarkup(KEYBOARD, resize_keyboard=True)
-    await update.message.reply_text("سلام! قیمت لحظه‌ای رو انتخاب کن 👇", reply_markup=markup)
-    txt = full_text()
-    if txt: await update.message.reply_text(txt)
-    else: await update.message.reply_text("دارم دنبال منبع میگردم، 10 ثانیه دیگه /start بزن 🔍")
-
-async def send_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt = full_text()
-    if txt: await update.message.reply_text(txt)
-    else: await update.message.reply_text("منبع قطع شده، چند ثانیه دیگه دوباره بزن 🔍")
-
-async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt_msg = update.message.text or ""
-    if "همه قیمت" in txt_msg:
-        await send_all_cmd(update, context); return
-    p = get_prices(); c = get_crypto()
-    if not p:
-        await update.message.reply_text("دارم دنبال منبع میگردم، دوباره بزن 🔍"); return
-    m = {
-        "دلار": f"💵 دلار آمریکا: {f(p['dollar'])} تومان",
-        "یورو": f"💶 یورو: {f(p['euro'])} تومان",
-        "پوند": f"💷 پوند: {f(p['pound'])} تومان",
-        "درهم": f"🇦🇪 درهم امارات: {f(p['derham'])} تومان",
-        "لیر": f"🇹🇷 لیر ترکیه: {f(p['lira'])} تومان",
-        "دینار عراق": f"🇮🇶 دینار عراق: {f(p['dinar_iraq'])} تومان",
-        "ریال عربستان": f"🇸🇦 ریال عربستان: {f(p['riyal_saudi'])} تومان",
-        "افغانی": f"🇦🇫 افغانی: {f(p['afghani'])} تومان",
-        "آذربایجان": f"🇦🇿 منات آذربایجان: {f(p['manat'])} تومان",
-        "درام": f"🇦🇲 درام: {f(p['dram'])} تومان",
-        "روپیه": f"🇵🇰 روپیه پاکستان: {f(p['rupee_pak'])} تومان",
-        "ترکمنستان": f"🇹🇲 منات ترکمنستان: {f(p['manat_turk'])} تومان",
-        "روبل": f"🇷🇺 روبل: {f(p['ruble'])} تومان",
-        "طلای 18": f"✨ طلای 18 عیار: {f(p['tala18'])} تومان",
-        "نقره": f"🥈 نقره: {f(p['silver'])} تومان",
-        "سکه امامی": f"🪙 سکه امامی: {f(p['sekkeh'])} تومان",
-        "نیم سکه": f"🪙 نیم سکه: {f(p['nim'])} تومان",
-        "ربع سکه": f"🪙 ربع سکه: {f(p['rob'])} تومان",
-        "گرمی": f"🪙 سکه گرمی: {f(p['gram'])} تومان",
-        "بیت کوین": f"₿ بیت کوین: ${f(c['btc'])}",
-        "تتر": f"💲 تتر: ${c['usdt']}",
-    }
-    for k, v in m.items():
-        if k in txt_msg:
-            await update.message.reply_text(v); return
-    await send_all_cmd(update, context)
-
-async def send_hourly(context: ContextTypes.DEFAULT_TYPE):
-    if not CHANNEL_ID: return
-    txt = full_text()
-    if not txt: return
-    try:
-        await context.bot.send_message(chat_id=CHANNEL_ID, text=txt)
-        print("Hourly sent")
-    except Exception as e: print("Hourly fail:", e)
-
-if __name__ == "__main__":
-    keep_alive()
-    threading.Thread(target=update_background, daemon=True).start()
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("price", send_all_cmd))
-    app.add_handler(CommandHandler("all", send_all_cmd))
-    app.add_handler(CommandHandler("gold", send_all_cmd))
-    app.add_handler(CommandHandler("crypto", send_all_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_button))
-    app.job_queue.run_repeating(send_hourly, interval=3600, first=15)
-    print("Bot started - Complete Version")
-    app.run_polling(drop_pending_updates=True)
+            mp, src =
