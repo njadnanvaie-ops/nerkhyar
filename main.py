@@ -157,34 +157,25 @@ def get_crypto():
     if CACHE["crypto"] and time.time() - CACHE["crypto_time"] < 120:
         return CACHE["crypto"]
     try:
-        r = requests.get("https://apiv2.nobitex.ir/market/stats", params={"srcCurrency": "btc,eth,usdt,doge,trx,ton", "dstCurrency": "rls"}, timeout=10)
-        stats = r.json()['stats']
-        usdt_toman = float(stats['usdt-rls']['latest']) / 10
-        def to_usd(key):
-            v = float(stats[key]['latest']) / 10
-            return round(v / usdt_toman, 4) if v and usdt_toman else 0
-        res = {"btc": to_usd('btc-rls'), "eth": to_usd('eth-rls'), "usdt": 1.0, "kas": 0, "doge": to_usd('doge-rls'), "trx": to_usd('trx-rls'), "ton": to_usd('ton-rls')}
-        try:
-            rb = requests.get("https://api.binance.com/api/v3/ticker/price?symbol=KASUSDT", timeout=5)
-            res["kas"] = float(rb.json().get("price", 0))
-        except:
-            pass
+        symbols = {"btc": "BTCUSDT", "eth": "ETHUSDT", "usdt": "USDTUSDT", "doge": "DOGEUSDT", "trx": "TRXUSDT", "ton": "TONUSDT", "kas": "KASUSDT"}
+        res = {"btc": 0, "eth": 0, "usdt": 1.0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
+        for k, sym in symbols.items():
+            try:
+                r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={sym}", timeout=5)
+                price = float(r.json().get("price", 0))
+                if sym == "USDTUSDT":
+                    res[k] = 1.0
+                else:
+                    res[k] = price
+            except:
+                continue
         if res["btc"]:
             CACHE["crypto"] = res
             CACHE["crypto_time"] = time.time()
             return res
     except Exception as e:
-        print("Nobitex FAIL:", e)
-    try:
-        r = requests.get("https://api.coinpaprika.com/v1/tickers/btc-bitcoin,eth-ethereum,usdt-tether,doge-dogecoin,trx-tron,ton-toncoin", timeout=10)
-        d = {x["id"]: x["quotes"]["USD"]["price"] for x in r.json()}
-        res = {"btc": d.get("btc-bitcoin", 0), "eth": d.get("eth-ethereum", 0), "usdt": 1.0, "kas": 0, "doge": d.get("doge-dogecoin", 0), "trx": d.get("trx-tron", 0), "ton": d.get("ton-toncoin", 0)}
-        CACHE["crypto"] = res
-        CACHE["crypto_time"] = time.time()
-        return res
-    except Exception as e:
-        print("PAPRIKA FAIL:", e)
-        return CACHE["crypto"] or {"btc": 0, "eth": 0, "usdt": 0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
+        print("BINANCE FAIL:", e)
+    return CACHE["crypto"] or {"btc": 0, "eth": 0, "usdt": 1.0, "kas": 0, "doge": 0, "trx": 0, "ton": 0}
 def update_background():
     while True:
         try:
